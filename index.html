@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dropbox Temp Mail</title>
+<style>
+  /* Layout: sticky address bar on top, inbox list left, message reader right (stacked on phones) */
+  :root {
+    --bg: #f4f6f8;
+    --surface: #ffffff;
+    --fg: #14202b;
+    --muted: #5d6b78;
+    --line: #dde3e9;
+    --accent: #0a7c66;
+    --accent-fg: #ffffff;
+    --unread: #0a7c66;
+    --danger: #b3261e;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1519; --surface: #172026; --fg: #e6edf2; --muted: #93a1ad;
+      --line: #27343d; --accent: #3ecfae; --accent-fg: #06201a; --unread: #3ecfae; --danger: #ff8a80;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1519; --surface: #172026; --fg: #e6edf2; --muted: #93a1ad;
+    --line: #27343d; --accent: #3ecfae; --accent-fg: #06201a; --unread: #3ecfae; --danger: #ff8a80;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 1.25rem; letter-spacing: -0.01em; }
+  h1 span { color: var(--accent); }
+  .status { font-size: 0.8rem; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.live { background: var(--accent); animation: pulse 2s infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .dot.live { animation: none; } }
+
+  .addr { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .addr-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); width: 100%; }
+  #address { flex: 1 1 260px; min-width: 0; font: 600 1.15rem var(--mono); overflow-wrap: anywhere; user-select: all; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; font-size: 0.875rem; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); padding: 8px 14px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  select { font: inherit; font-size: 0.875rem; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); padding: 8px 10px; }
+
+  .grid { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+  @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  .panel-head small { color: var(--muted); font-weight: 400; }
+
+  .list { max-height: 560px; overflow-y: auto; }
+  .item { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 12px 16px; font-weight: 400; }
+  .item:hover { background: var(--bg); }
+  .item.active { background: var(--bg); box-shadow: inset 3px 0 0 var(--accent); }
+  .item .from { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+  .item .from b { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item.unread .from b, .item.unread .subj { font-weight: 700; }
+  .item.unread .from b::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--unread); margin-right: 6px; }
+  .item .subj { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .intro { font-size: 0.8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { padding: 40px 20px; text-align: center; color: var(--muted); }
+  .empty b { display: block; color: var(--fg); margin-bottom: 4px; }
+
+  .reader { min-height: 320px; }
+  .msg-meta { padding: 16px; border-bottom: 1px solid var(--line); }
+  .msg-meta h2 { margin: 0 0 8px; font-size: 1.1rem; overflow-wrap: anywhere; }
+  .msg-meta div { font-size: 0.85rem; color: var(--muted); overflow-wrap: anywhere; }
+  .msg-body { padding: 0; }
+  iframe { width: 100%; border: 0; min-height: 420px; background: #fff; display: block; }
+  pre.text { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.9rem/1.55 var(--mono); }
+  .actions { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: 0.85rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .toast.show { opacity: 1; }
+  .err { color: var(--danger); font-size: 0.85rem; margin-top: 8px; width: 100%; }
+  footer { margin-top: 24px; font-size: 0.8rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Dropbox <span>Temp Mail</span></h1>
+    <div class="status"><span id="dot" class="dot"></span><span id="statusText">Starting…</span></div>
+  </header>
+
+  <section class="addr" aria-label="Your temporary address">
+    <div class="addr-label">Your temporary address</div>
+    <div id="address">Creating inbox…</div>
+    <div class="btns">
+      <button id="copyBtn" class="primary" disabled>Copy</button>
+      <button id="refreshBtn" disabled>Refresh</button>
+      <select id="provider" aria-label="Mail provider"></select>
+      <button id="newBtn">New address</button>
+    </div>
+    <div id="error" class="err" hidden></div>
+  </section>
+
+  <div class="grid">
+    <section class="panel" aria-label="Inbox">
+      <div class="panel-head">Inbox <small id="count">0 messages</small></div>
+      <div id="list" class="list">
+        <div class="empty"><b>Waiting for mail</b>Messages sent to your address appear here. This list checks every 10 seconds.</div>
+      </div>
+    </section>
+
+    <section class="panel reader" aria-label="Message" id="reader">
+      <div class="empty"><b>No message selected</b>Choose a message from the inbox to read it.</div>
+    </section>
+  </div>
+
+  <footer>Inbox lasts only as long as this browser keeps it. Do not use it for anything important. Powered by <a href="https://mail.tm" target="_blank" rel="noopener">mail.tm</a> and <a href="https://mail.gw" target="_blank" rel="noopener">mail.gw</a>.</footer>
+</div>
+<div id="toast" class="toast" role="status"></div>
+
+<script>
+(function () {
+  // mail.gw runs the same API as mail.tm on separate servers, so either one can be the fallback
+  var PROVIDERS = [
+    { name: "mail.tm", url: "https://api.mail.tm" },
+    { name: "mail.gw", url: "https://api.mail.gw" }
+  ];
+  var POLL_MS = 10000;
+  var KEY = "tempmail.session.v1";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { address: null, password: null, token: null, base: PROVIDERS[0].url, messages: [], selected: null, timer: null };
+
+  function save() { try { localStorage.setItem(KEY, JSON.stringify({ address: state.address, password: state.password, token: state.token, base: state.base })); } catch (e) {} }
+  function providerName(url) { for (var i = 0; i < PROVIDERS.length; i++) if (PROVIDERS[i].url === url) return PROVIDERS[i].name; return url; }
+  function load() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
+  function clearSaved() { try { localStorage.removeItem(KEY); } catch (e) {} }
+
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove("show"); }, 1800);
+  }
+  function showError(msg) { var e = $("error"); e.textContent = msg || ""; e.hidden = !msg; }
+  function setStatus(text, live) { $("statusText").textContent = text; $("dot").className = "dot" + (live ? " live" : ""); }
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { "Accept": "application/json" };
+    if (opts.body) headers["Content-Type"] = "application/json";
+    if (state.token && !opts.noAuth) headers["Authorization"] = "Bearer " + state.token;
+    return fetch((opts.base || state.base) + path, {
+      method: opts.method || "GET",
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    }, function () {
+      var err = new Error("Could not reach " + providerName(opts.base || state.base) + ". Open this page in a normal browser tab (not inside a preview or an app that blocks outside requests), turn off ad blockers or VPN/DNS filters for this page, then press New address.");
+      err.status = 0; throw err;
+    }).then(function (res) {
+      if (res.status === 204) return null;
+      return res.json().catch(function () { return null; }).then(function (data) {
+        if (!res.ok) {
+          var err = new Error((data && (data["hydra:description"] || data.message)) || ("Request failed (" + res.status + ")"));
+          err.status = res.status; throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function rand(n) {
+    var chars = "abcdefghijklmnopqrstuvwxyz0123456789", out = "";
+    var arr = new Uint32Array(n); crypto.getRandomValues(arr);
+    for (var i = 0; i < n; i++) out += chars[arr[i] % chars.length];
+    return out;
+  }
+
+  // 1. domains -> 2. account -> 3. token
+  function createInbox() {
+    setStatus("Creating inbox…", false);
+    showError("");
+    $("address").textContent = "Creating inbox…";
+    ["copyBtn", "refreshBtn"].forEach(function (id) { $(id).disabled = true; });
+    // try the chosen provider first, then fall back to the others
+    var pick = $("provider").value;
+    var order = PROVIDERS.filter(function (p) { return p.url === pick; })
+      .concat(PROVIDERS.filter(function (p) { return p.url !== pick; }));
+    var failures = [];
+
+    function tryProvider(i) {
+      if (i >= order.length) {
+        $("address").textContent = "Could not create inbox";
+        showError(failures.join(" "));
+        setStatus("Offline", false);
+        return;
+      }
+      var base = order[i].url, name = order[i].name;
+      setStatus("Creating inbox on " + name + "…", false);
+      return api("/domains?page=1", { noAuth: true, base: base }).then(function (d) {
+        var domains = d["hydra:member"] || [];
+        var active = domains.filter(function (x) { return x.isActive; });
+        if (!active.length) throw new Error("No mail domains are available on " + name + " right now.");
+        var address = rand(10) + "@" + active[0].domain;
+        var password = rand(16);
+        return api("/accounts", { method: "POST", body: { address: address, password: password }, noAuth: true, base: base })
+          .then(function () { return api("/token", { method: "POST", body: { address: address, password: password }, noAuth: true, base: base }); })
+          .then(function (t) {
+            state.base = base; state.address = address; state.password = password; state.token = t.token;
+            state.messages = []; state.selected = null;
+            $("provider").value = base;
+            save(); onReady();
+          });
+      }).catch(function (e) {
+        failures.push(name + ": " + e.message + (e.status === 429 ? " (rate limited, wait a few seconds)" : ""));
+        return tryProvider(i + 1);
+      });
+    }
+    return tryProvider(0);
+  }
+
+  function onReady() {
+    $("address").textContent = state.address;
+    $("copyBtn").disabled = false; $("refreshBtn").disabled = false;
+    renderList(); renderReader();
+    fetchMessages();
+    clearInterval(state.timer);
+    state.timer = setInterval(fetchMessages, POLL_MS);
+  }
+
+  function restore() {
+    var s = load();
+    if (!s || !s.address) return createInbox();
+    state.address = s.address; state.password = s.password; state.token = s.token;
+    if (s.base) { state.base = s.base; $("provider").value = s.base; }
+    $("address").textContent = s.address;
+    // verify token; if expired, log in again with stored credentials
+    return api("/messages?page=1").then(onReady).catch(function (e) {
+      if (e.status === 401) {
+        return api("/token", { method: "POST", body: { address: s.address, password: s.password }, noAuth: true })
+          .then(function (t) { state.token = t.token; save(); onReady(); })
+          .catch(function () { clearSaved(); return createInbox(); });
+      }
+      clearSaved(); return createInbox();
+    });
+  }
+
+  // 4. messages
+  function fetchMessages() {
+    if (!state.token) return;
+    return api("/messages?page=1").then(function (d) {
+      state.messages = d["hydra:member"] || [];
+      setStatus("Live · checked " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), true);
+      renderList();
+    }).catch(function (e) {
+      if (e.status === 401) { return api("/token", { method: "POST", body: { address: state.address, password: state.password }, noAuth: true }).then(function (t) { state.token = t.token; save(); }).catch(function () {}); }
+      setStatus(e.status === 429 ? "Rate limited, retrying…" : "Connection problem, retrying…", false);
+    });
+  }
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function fmtDate(iso) {
+    var d = new Date(iso), now = new Date();
+    return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
+  function renderList() {
+    var list = $("list"), m = state.messages;
+    $("count").textContent = m.length + (m.length === 1 ? " message" : " messages");
+    if (!m.length) {
+      list.innerHTML = '<div class="empty"><b>Waiting for mail</b>Messages sent to your address appear here. This list checks every 10 seconds.</div>';
+      return;
+    }
+    list.innerHTML = m.map(function (x) {
+      var cls = "item" + (x.seen ? "" : " unread") + (x.id === state.selected ? " active" : "");
+      var from = (x.from && (x.from.name || x.from.address)) || "Unknown sender";
+      return '<button class="' + cls + '" data-id="' + esc(x.id) + '">' +
+        '<div class="from"><b>' + esc(from) + '</b><span>' + esc(fmtDate(x.createdAt)) + '</span></div>' +
+        '<div class="subj">' + esc(x.subject || "(no subject)") + '</div>' +
+        '<div class="intro">' + esc(x.intro || "") + '</div></button>';
+    }).join("");
+  }
+
+  function renderReader(msg) {
+    var r = $("reader");
+    if (!msg) { r.innerHTML = '<div class="empty"><b>No message selected</b>Choose a message from the inbox to read it.</div>'; return; }
+    var from = msg.from ? ((msg.from.name ? msg.from.name + " " : "") + "<" + msg.from.address + ">") : "Unknown";
+    r.innerHTML =
+      '<div class="msg-meta"><h2>' + esc(msg.subject || "(no subject)") + '</h2>' +
+      '<div>From: ' + esc(from) + '</div><div>Date: ' + esc(new Date(msg.createdAt).toLocaleString()) + '</div></div>' +
+      '<div class="msg-body" id="body"></div>' +
+      '<div class="actions"><button id="delBtn" class="danger">Delete message</button></div>';
+    var body = $("body");
+    var html = Array.isArray(msg.html) ? msg.html.join("") : (msg.html || "");
+    if (html) {
+      // sandboxed with no scripts; links open in a new tab
+      var f = document.createElement("iframe");
+      f.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
+      f.setAttribute("referrerpolicy", "no-referrer");
+      f.srcdoc = '<base target="_blank"><style>body{font-family:system-ui,sans-serif;margin:16px;color:#14202b;word-wrap:break-word}img{max-width:100%;height:auto}</style>' + html;
+      body.appendChild(f);
+    } else {
+      var p = document.createElement("pre"); p.className = "text"; p.textContent = msg.text || "(empty message)"; body.appendChild(p);
+    }
+    $("delBtn").onclick = function () { deleteMessage(msg.id); };
+  }
+
+  function openMessage(id) {
+    state.selected = id; renderList();
+    api("/messages/" + encodeURIComponent(id)).then(function (msg) {
+      if (state.selected !== id) return;
+      renderReader(msg);
+      var m = state.messages.filter(function (x) { return x.id === id; })[0];
+      if (m) { m.seen = true; renderList(); }
+      if (window.matchMedia("(max-width: 760px)").matches) $("reader").scrollIntoView({ behavior: "smooth", block: "start" });
+    }).catch(function (e) { toast("Could not open message: " + e.message); });
+  }
+
+  function deleteMessage(id) {
+    api("/messages/" + encodeURIComponent(id), { method: "DELETE" }).then(function () {
+      state.messages = state.messages.filter(function (x) { return x.id !== id; });
+      state.selected = null; renderList(); renderReader(); toast("Message deleted");
+    }).catch(function (e) { toast("Could not delete: " + e.message); });
+  }
+
+  $("list").addEventListener("click", function (e) {
+    var b = e.target.closest(".item"); if (b) openMessage(b.getAttribute("data-id"));
+  });
+
+  $("copyBtn").onclick = function () {
+    var done = function () { toast("Address copied"); };
+    var fallback = function () {
+      var r = document.createRange(); r.selectNodeContents($("address"));
+      var s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      try { document.execCommand("copy"); done(); } catch (e) { toast("Press Ctrl+C to copy"); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(state.address).then(done, fallback); else fallback();
+  };
+  $("refreshBtn").onclick = function () { setStatus("Checking…", true); fetchMessages().then(function () { toast("Inbox refreshed"); }); };
+  $("newBtn").onclick = function () {
+    clearInterval(state.timer); clearSaved();
+    state.token = null; state.messages = []; state.selected = null;
+    renderList(); renderReader(); createInbox();
+  };
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) fetchMessages(); });
+
+  $("provider").innerHTML = PROVIDERS.map(function (p) { return '<option value="' + p.url + '">' + p.name + '</option>'; }).join("");
+  restore();
+})();
+</script>
+</body>
+</html>
